@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: celo-usdt-batch-sender
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeployTrigger: commit

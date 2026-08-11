@@ -1,0 +1,59 @@
+DEPLOY THIS PROJECT TO RENDER
+=============================
+
+This project is already configured for Render.
+
+1. Create a GitHub repository at https://github.com/
+   Suggested name: celo-usdt-batch-sender
+
+2. Upload ALL files/folders in this project to the repository.
+   The repository root should contain:
+     package.json
+     server.js
+     render.yaml
+     .node-version
+     contracts/
+     public/
+
+3. Go to https://dashboard.render.com/
+
+4. Choose New -> Blueprint and select your GitHub repository.
+
+5. Render reads render.yaml automatically. Choose the Free plan and deploy.
+
+Render settings:
+  Build: npm install
+  Start: npm start
+  Health check: /health
+
+6. When deployment finishes, Render gives you a URL such as:
+   https://celo-usdt-batch-sender-xxxx.onrender.com
+
+Open that URL and use the app.
+
+SAFETY
+------
+Never enter a seed phrase or private key into this app.
+MetaMask performs the signing.
+
+RENDER FREE PLAN
+----------------
+Free web services can spin down after 15 minutes of inactivity and may take
+about a minute to wake when opened again.
+
+CONTRACT STORAGE
+----------------
+The batch contract address is stored in each user's browser localStorage,
+not on Render's server. Each user should normally deploy their own contract
+from their own wallet.
+
+CELO MAINNET
+------------
+Chain ID: 42220
+Currency: CELO
+USDT: 0x48065fbbe25f71c9282ddf5e1cd6d6a887483d5e
+Explorer: https://celoscan.io/
+
+TEST FIRST
+----------
+Use a tiny amount and 1-2 recipients before sending a large batch.

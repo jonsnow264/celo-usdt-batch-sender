@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Celo USDT Batch Sender — Easy</title>
+<script src="https://cdn.jsdelivr.net/npm/ethers@6.15.0/dist/ethers.umd.min.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:Arial,system-ui,sans-serif;background:#f4f6f8;color:#17202a}
+.wrap{max-width:1050px;margin:25px auto;padding:0 15px}
+.card{background:#fff;border-radius:16px;padding:22px;margin-bottom:16px;box-shadow:0 5px 22px rgba(0,0,0,.08)}
+h1{margin:0 0 8px}.muted{color:#667085}.small{font-size:13px}
+button{border:0;border-radius:10px;padding:12px 17px;font-weight:700;cursor:pointer}
+button:disabled{opacity:.45;cursor:not-allowed}
+.primary{background:#16a34a;color:#fff}.blue{background:#2563eb;color:#fff}.gray{background:#e5e7eb;color:#111827}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-top:18px}
+.stat{background:#f1f5f9;border-radius:11px;padding:14px}
+.stat .label{font-size:13px;color:#667085}.stat .value{font-size:19px;font-weight:800;margin-top:4px;word-break:break-all}
+textarea{width:100%;min-height:330px;border:1px solid #cbd5e1;border-radius:10px;padding:14px;font:14px ui-monospace,monospace}
+.notice{padding:13px;border-radius:10px;background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;margin-top:15px}
+.success{padding:13px;border-radius:10px;background:#ecfdf3;border:1px solid #a7f3d0;color:#166534}
+.error{color:#b91c1c}
+code{background:#eef2f7;padding:2px 5px;border-radius:5px;word-break:break-all}
+#status{white-space:pre-wrap;margin-top:14px}
+hr{border:0;border-top:1px solid #e5e7eb;margin:20px 0}
+a{color:#2563eb;word-break:break-all}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>🟢 Celo USDT Batch Sender</h1>
+    <div class="muted">Simple local GUI — no Remix and no multisender platform fee.</div>
+
+    <div class="notice">
+      <strong>Safety:</strong> This app never asks for your seed phrase or private key.
+      MetaMask signs every blockchain transaction.
+    </div>
+
+    <div class="stats">
+      <div class="stat"><div class="label">Network</div><div id="network" class="value">Not connected</div></div>
+      <div class="stat"><div class="label">Wallet</div><div id="wallet" class="value">Not connected</div></div>
+      <div class="stat"><div class="label">CELO balance</div><div id="celo" class="value">—</div></div>
+      <div class="stat"><div class="label">USDT balance</div><div id="balance" class="value">—</div></div>
+    </div>
+
+    <hr>
+
+    <h2>1. Connect and deploy</h2>
+    <div class="row">
+      <button id="connect" class="blue">Connect MetaMask</button>
+      <button id="deploy" class="primary" disabled>Deploy My Batch Contract</button>
+    </div>
+
+    <div id="contractBox" class="success" style="display:none;margin-top:14px">
+      <strong>Your batch contract:</strong><br>
+      <code id="contractAddress"></code><br><br>
+      <a id="contractLink" target="_blank" rel="noopener">Open contract on CeloScan</a>
+    </div>
+
+    <div id="status" class="muted"></div>
+  </div>
+
+  <div class="card">
+    <h2>2. Paste recipients</h2>
+    <p class="muted">
+      One per line: <code>address,amount</code>. USDT amounts can have up to 6 decimals.
+    </p>
+    <textarea id="input" placeholder="0x1111111111111111111111111111111111111111,5
+0x2222222222222222222222222222222222222222,10.5
+0x3333333333333333333333333333333333333333,2"></textarea>
+
+    <div class="stats">
+      <div class="stat"><div class="label">Recipients</div><div id="count" class="value">0</div></div>
+      <div class="stat"><div class="label">Total</div><div id="total" class="value">0 USDT</div></div>
+    </div>
+
+    <div class="row" style="margin-top:15px">
+      <button id="validate" class="gray" disabled>Validate / Check</button>
+      <button id="approve" class="gray" disabled>Approve Exact Total</button>
+      <button id="send" class="primary" disabled>Send Batch</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>3. Token details</h2>
+    <p><strong>Celo Mainnet:</strong> chain ID <code>42220</code></p>
+    <p><strong>USDT:</strong> <code id="usdt"></code></p>
+    <p><strong>USDT decimals:</strong> 6</p>
+    <p class="small muted">
+      The contract is non-custodial: it pulls the exact approved USDT from your
+      wallet and sends it to the listed recipients.
+    </p>
+  </div>
+</div>
+
+<script>
+const CHAIN_ID = 42220;
+const USDT = "0x48065fbbe25f71c9282ddf5e1cd6d6a887483d5e";
+const USDT_DECIMALS = 6;
+const CONTRACT_KEY = "celoBatchContractV2";
+
+const ERC20_ABI = [
+  "function balanceOf(address) view returns (uint256)",
+  "function allowance(address,address) view returns (uint256)",
+  "function approve(address,uint256) returns (bool)"
+];
+
+const BATCH_ABI = [
+  "function batchTransfer(address token,address[] recipients,uint256[] amounts) returns (uint256)"
+];
+
+let provider, signer, account, artifact, rows = [];
+
+$("usdt").textContent = USDT;
+
+function $(id){return document.getElementById(id)}
+function status(msg, error=false){
+  $("status").textContent=msg;
+  $("status").className=error?"error":"muted";
+}
+function short(a){return a ? a.slice(0,7)+"..."+a.slice(-5) : "—"}
+
+async function loadArtifact(){
+  if(!artifact){
+    const r=await fetch("/api/contract");
+    artifact=await r.json();
+    if(!artifact.ok) throw new Error("Could not load contract artifact.");
+  }
+  return artifact;
+}
+
+async function ensureCelo(){
+  const n=await provider.getNetwork();
+  if(Number(n.chainId)===CHAIN_ID)return;
+  try{
+    await provider.send("wallet_switchEthereumChain",[{chainId:"0xA4EC"}]);
+  }catch(e){
+    if(e.code===4902){
+      await provider.send("wallet_addEthereumChain",[{
+        chainId:"0xA4EC",
+        chainName:"Celo Mainnet",
+        nativeCurrency:{name:"CELO",symbol:"CELO",decimals:18},
+        rpcUrls:["https://forno.celo.org"],
+        blockExplorerUrls:["https://celoscan.io"]
+      }]);
+    }else throw e;
+  }
+}
+
+async function connect(){
+  try{
+    if(!window.ethereum)throw new Error("MetaMask is not installed.");
+    provider=new ethers.BrowserProvider(window.ethereum);
+    await provider.send("eth_requestAccounts",[]);
+    await ensureCelo();
+    signer=await provider.getSigner();
+    account=await signer.getAddress();
+
+    const n=await provider.getNetwork();
+    $("network").textContent=Number(n.chainId)===CHAIN_ID?"Celo Mainnet":"Wrong network";
+    $("wallet").textContent=short(account);
+    $("connect").textContent="Connected";
+    $("deploy").disabled=false;
+    $("validate").disabled=false;
+
+    await refreshBalances();
+    restoreContract();
+
+    if(Number(n.chainId)!==CHAIN_ID){
+      status("Please switch MetaMask to Celo Mainnet.",true);
+    }else{
+      status("Connected to Celo Mainnet.");
+    }
+  }catch(e){status(e.shortMessage||e.message||String(e),true)}
+}
+
+async function refreshBalances(){
+  const token=new ethers.Contract(USDT,ERC20_ABI,provider);
+  const b=await token.balanceOf(account);
+  const c=await provider.getBalance(account);
+  $("balance").textContent=ethers.formatUnits(b,6)+" USDT";
+  $("celo").textContent=ethers.formatEther(c)+" CELO";
+}
+
+function restoreContract(){
+  const a=localStorage.getItem(CONTRACT_KEY);
+  if(a && ethers.isAddress(a)){
+    $("contractAddress").textContent=a;
+    $("contractLink").href="https://celoscan.io/address/"+a;
+    $("contractBox").style.display="block";
+    $("deploy").textContent="Deploy Another Contract";
+  }
+}
+
+async function deployContract(){
+  try{
+    await ensureCelo();
+    const a=await loadArtifact();
+    const factory=new ethers.ContractFactory(a.abi,a.bytecode,signer);
+
+    status("Preparing deployment. MetaMask will ask you to confirm...");
+    const contract=await factory.deploy();
+    status("Deployment submitted:\n"+contract.deploymentTransaction().hash+"\n\nWaiting for confirmation...");
+    await contract.waitForDeployment();
+
+    const address=await contract.getAddress();
+    localStorage.setItem(CONTRACT_KEY,address);
+    $("contractAddress").textContent=address;
+    $("contractLink").href="https://celoscan.io/address/"+address;
+    $("contractBox").style.display="block";
+
+    status(
+      "Deployment successful!\n\n"+
+      "Contract: "+address+"\n"+
+      "CeloScan: https://celoscan.io/address/"+address+
+      "\n\nYou can now enter your recipients."
+    );
+  }catch(e){status(e.shortMessage||e.reason||e.message||String(e),true)}
+}
+
+function parseRows(){
+  const text=$("input").value.trim();
+  if(!text)throw new Error("Enter at least one recipient.");
+  const lines=text.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+  if(lines.length>100)throw new Error("Maximum 100 recipients per batch.");
+
+  const seen=new Set(), out=[];
+  for(let i=0;i<lines.length;i++){
+    const p=lines[i].split(",");
+    if(p.length!==2)throw new Error("Line "+(i+1)+": use address,amount");
+    const address=p[0].trim(), amountText=p[1].trim();
+    if(!ethers.isAddress(address))throw new Error("Line "+(i+1)+": invalid address");
+    if(seen.has(address.toLowerCase()))throw new Error("Line "+(i+1)+": duplicate address");
+    seen.add(address.toLowerCase());
+    if(!/^(?:0|[1-9]\d*)(?:\.\d{1,6})?$/.test(amountText))
+      throw new Error("Line "+(i+1)+": invalid amount (max 6 decimals)");
+    const amount=ethers.parseUnits(amountText,6);
+    if(amount===0n)throw new Error("Line "+(i+1)+": amount must be greater than zero");
+    out.push({address,amount});
+  }
+  return out;
+}
+
+async function validate(){
+  try{
+    const contractAddress=localStorage.getItem(CONTRACT_KEY);
+    if(!contractAddress||!ethers.isAddress(contractAddress))
+      throw new Error("Deploy your batch contract first.");
+    rows=parseRows();
+    const total=rows.reduce((x,r)=>x+r.amount,0n);
+    const token=new ethers.Contract(USDT,ERC20_ABI,provider);
+    const bal=await token.balanceOf(account);
+    const allowance=await token.allowance(account,contractAddress);
+
+    $("count").textContent=rows.length;
+    $("total").textContent=ethers.formatUnits(total,6)+" USDT";
+
+    if(total>bal)throw new Error(
+      "Insufficient USDT. Need "+ethers.formatUnits(total,6)+
+      ", have "+ethers.formatUnits(bal,6)+"."
+    );
+
+    $("approve").disabled=allowance>=total;
+    $("send").disabled=allowance<total;
+
+    status(
+      "Valid batch.\n"+
+      rows.length+" recipients\n"+
+      ethers.formatUnits(total,6)+" USDT total\n"+
+      "Current allowance: "+ethers.formatUnits(allowance,6)+" USDT\n\n"+
+      (allowance>=total?"Ready to send.":"Approve the exact total first.")
+    );
+    await refreshBalances();
+  }catch(e){
+    $("approve").disabled=true;$("send").disabled=true;
+    status(e.shortMessage||e.message||String(e),true);
+  }
+}
+
+async function approve(){
+  try{
+    const contractAddress=localStorage.getItem(CONTRACT_KEY);
+    if(!contractAddress)throw new Error("Deploy your batch contract first.");
+    rows=parseRows();
+    const total=rows.reduce((x,r)=>x+r.amount,0n);
+    const token=new ethers.Contract(USDT,ERC20_ABI,signer);
+
+    status("MetaMask will ask you to approve exactly "+ethers.formatUnits(total,6)+" USDT.");
+    const tx=await token.approve(contractAddress,total);
+    status("Approval submitted:\n"+tx.hash+"\n\nWaiting...");
+    await tx.wait();
+
+    status("Approval confirmed.\n"+tx.hash+"\n\nClick Send Batch.");
+    $("approve").disabled=true;
+    $("send").disabled=false;
+  }catch(e){status(e.shortMessage||e.reason||e.message||String(e),true)}
+}
+
+async function sendBatch(){
+  try{
+    const contractAddress=localStorage.getItem(CONTRACT_KEY);
+    if(!contractAddress)throw new Error("Deploy your batch contract first.");
+    rows=parseRows();
+    const total=rows.reduce((x,r)=>x+r.amount,0n);
+
+    const token=new ethers.Contract(USDT,ERC20_ABI,provider);
+    const allowance=await token.allowance(account,contractAddress);
+    if(allowance<total)throw new Error("Allowance is too low. Approve the exact total first.");
+
+    const batch=new ethers.Contract(contractAddress,BATCH_ABI,signer);
+    const recipients=rows.map(r=>r.address);
+    const amounts=rows.map(r=>r.amount);
+
+    status("Estimating gas...");
+    const gas=await batch.batchTransfer.estimateGas(USDT,recipients,amounts);
+    const fee=await provider.getFeeData();
+    const gasPrice=fee.gasPrice||0n;
+    const estimated=gas*gasPrice;
+
+    status(
+      "Estimated gas: "+gas.toString()+
+      "\nEstimated network fee: "+ethers.formatEther(estimated)+" CELO"+
+      "\n\nMetaMask will now ask you to confirm the batch."
+    );
+
+    const tx=await batch.batchTransfer(USDT,recipients,amounts,{
+      gasLimit:gas*115n/100n
+    });
+
+    status("Batch submitted:\n"+tx.hash+"\n\nWaiting for confirmation...");
+    const receipt=await tx.wait();
+
+    status(
+      "SUCCESS!\n\n"+
+      rows.length+" recipients\n"+
+      ethers.formatUnits(total,6)+" USDT\n"+
+      "Transaction: "+receipt.hash+
+      "\n\nCeloScan:\nhttps://celoscan.io/tx/"+receipt.hash
+    );
+    await refreshBalances();
+    await validate();
+  }catch(e){status(e.shortMessage||e.reason||e.message||String(e),true)}
+}
+
+$("connect").onclick=connect;
+$("deploy").onclick=deployContract;
+$("validate").onclick=validate;
+$("approve").onclick=approve;
+$("send").onclick=sendBatch;
+$("input").oninput=()=>{
+  $("count").textContent="0";$("total").textContent="0 USDT";
+  $("approve").disabled=true;$("send").disabled=true;
+};
+if(window.ethereum){
+  window.ethereum.on?.("accountsChanged",()=>location.reload());
+  window.ethereum.on?.("chainChanged",()=>location.reload());
+}
+</script>
+</body>
+</html>
